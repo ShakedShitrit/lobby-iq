@@ -23,4 +23,6 @@ func ConfigDir() (string, error) { return "", errUnsupported }
 
 func FindRocketLeague() (Install, bool) { return Install{}, false }
 
+func FindAllRocketLeague() []Install { return nil }
+
 func GameRunning() bool { return false }

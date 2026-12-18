@@ -16,6 +16,8 @@ package rlversion
 import (
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/ShakedShitrit/lobby-iq/internal/rlsetup"
@@ -52,41 +54,82 @@ type stamp struct {
 var (
 	mu     sync.Mutex
 	cached Version
-	from   stamp
+	from   []stamp
 )
 
 // Detect returns the version of the installed game. The boolean reports
 // whether it could be read at all; false means the caller should carry on with
 // whatever version it already has, which is the best guess available.
 //
+// Every installation is read - Epic and Steam can both be present - and the
+// newest build wins, because after a patch one store's copy is routinely still
+// the old one while the live servers already want the new one.
+//
 // The result is cached, so this is cheap enough to call on every connection.
-// Only the file's size and timestamp are checked on a repeat call - a patched
+// Only each file's size and timestamp are checked on a repeat call - a patched
 // game changes both.
 func Detect() (Version, bool) {
-	install, ok := rlsetup.FindRocketLeague()
-	if !ok {
+	var stamps []stamp
+	for _, install := range rlsetup.FindAllRocketLeague() {
+		path := install.ExePath()
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		stamps = append(stamps, stamp{path: path, size: info.Size(), mod: info.ModTime().UnixNano()})
+	}
+	if len(stamps) == 0 {
 		return Version{}, false
 	}
-	path := install.ExePath()
-
-	info, err := os.Stat(path)
-	if err != nil {
-		return Version{}, false
-	}
-	now := stamp{path: path, size: info.Size(), mod: info.ModTime().UnixNano()}
 
 	mu.Lock()
 	defer mu.Unlock()
-	if now == from && cached.Game != "" {
+	if cached.Game != "" && sameStamps(stamps, from) {
 		return cached, true
 	}
 
-	v, found, err := scanFile(path)
-	if err != nil || !found {
+	var best Version
+	for _, st := range stamps {
+		v, found, err := scanFile(st.path)
+		if err != nil || !found {
+			continue
+		}
+		if best.Game == "" || newer(v, best) {
+			best = v
+		}
+	}
+	if best.Game == "" {
 		return Version{}, false
 	}
-	cached, from = v, now
-	return v, true
+	cached, from = best, stamps
+	return best, true
+}
+
+func sameStamps(a, b []stamp) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// newer reports whether a is a later build than b. Build strings look like
+// "261215.33795.537503": a date, then two counters, the last being the
+// changelist, which only ever grows.
+func newer(a, b Version) bool {
+	pa, pb := strings.Split(a.Game, "."), strings.Split(b.Game, ".")
+	for i := 0; i < len(pa) && i < len(pb); i++ {
+		x, _ := strconv.Atoi(pa[i])
+		y, _ := strconv.Atoi(pb[i])
+		if x != y {
+			return x > y
+		}
+	}
+	return false
 }
 
 func scanFile(path string) (Version, bool, error) {

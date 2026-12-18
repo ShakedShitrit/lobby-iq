@@ -112,10 +112,21 @@ func ConfigDir() (string, error) {
 // user", not "give up" - someone may be installing LobbyIQ before the game, or
 // running a store neither branch below knows about.
 func FindRocketLeague() (Install, bool) {
-	if in, ok := findEpic(); ok {
-		return in, true
+	all := FindAllRocketLeague()
+	if len(all) == 0 {
+		return Install{}, false
 	}
-	return findSteam()
+	return all[0], true
+}
+
+// FindAllRocketLeague returns every installation on the machine, Epic first.
+// Someone can have both stores installed, and after a patch one copy is often
+// updated while the other is still the old build.
+func FindAllRocketLeague() []Install {
+	var out []Install
+	out = append(out, findEpicAll()...)
+	out = append(out, findSteamAll()...)
+	return out
 }
 
 // epicManifest is the part of an Epic .item manifest worth reading.
@@ -129,7 +140,7 @@ type epicManifest struct {
 // Matched on the executable rather than on DisplayName: the name is localised,
 // carries a registered-trademark sign, and arrives mojibaked often enough that
 // matching it is a losing game.
-func findEpic() (Install, bool) {
+func findEpicAll() []Install {
 	programData := os.Getenv("ProgramData")
 	if programData == "" {
 		programData = `C:\ProgramData`
@@ -138,8 +149,9 @@ func findEpic() (Install, bool) {
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return Install{}, false
+		return nil
 	}
+	var found []Install
 	for _, e := range entries {
 		if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".item") {
 			continue
@@ -153,25 +165,26 @@ func findEpic() (Install, bool) {
 			continue
 		}
 		if hasGameExe(m.InstallLocation) {
-			return Install{Path: m.InstallLocation, Store: "Epic"}, true
+			found = append(found, Install{Path: m.InstallLocation, Store: "Epic"})
 		}
 	}
-	return Install{}, false
+	return found
 }
 
 // findSteam walks Steam's library folders looking for the game.
-func findSteam() (Install, bool) {
+func findSteamAll() []Install {
 	steam, ok := steamPath()
 	if !ok {
-		return Install{}, false
+		return nil
 	}
+	var found []Install
 	for _, lib := range steamLibraries(steam) {
 		root := filepath.Join(lib, "steamapps", "common", "rocketleague")
 		if hasGameExe(root) {
-			return Install{Path: root, Store: "Steam"}, true
+			found = append(found, Install{Path: root, Store: "Steam"})
 		}
 	}
-	return Install{}, false
+	return found
 }
 
 // steamPath reads Steam's own install location from the registry.

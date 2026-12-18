@@ -2,8 +2,10 @@ package app
 
 import (
 	"errors"
+	"strings"
 	"sync"
 
+	"github.com/dank/rlapi"
 	"go.uber.org/zap"
 
 	"github.com/ShakedShitrit/lobby-iq/internal/config"
@@ -63,6 +65,27 @@ func gameVersion() (string, string) {
 		default:
 			zap.L().Debug("psynet: no readable game version; using the built-in one")
 		}
+	}
+	return reconcile(v)
+}
+
+// reconcile prefers rlapi's own values when they describe the same build as the
+// installed game. The executable only spells out "Update61", while PsyNet wants
+// the full "PrimeUpdate61_<hash>" feature set, and signs the request with a
+// per-update build secret that cannot be read from the executable at all. Both
+// come from rlapi, so an exact match means its complete set is the right one;
+// replacing it with the truncated scan is what produced BuildNotFound after
+// every update.
+func reconcile(v rlversion.Version) (string, string) {
+	game, featureSet := rlapi.NewPsyNet().GetVersion()
+	switch {
+	case v.Game == "":
+		return "", ""
+	case v.Game == game:
+		return "", ""
+	case v.FeatureSet != "" && strings.HasPrefix(featureSet, v.FeatureSet+"_"):
+		// Same numbered update, newer hotfix build: the feature set is unchanged.
+		return v.Game, featureSet
 	}
 	return v.Game, v.FeatureSet
 }
